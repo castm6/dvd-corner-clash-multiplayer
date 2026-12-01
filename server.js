@@ -1392,6 +1392,13 @@ function resetToLobby(room) {
 function loop() {
   const now = Date.now();
   for (const room of rooms.values()) {
+    // Timers handle the normal path; these deadline checks make countdowns reliable
+    // after a host wake-up or a delayed event-loop callback.
+    if (room.phase === "betting" && room.prediction?.closesAt && now >= room.prediction.closesAt) beginPredictionCountdown(room);
+    if (room.phase === "countdown" && room.prediction?.countdownEndsAt && now >= room.prediction.countdownEndsAt) beginPredictionAnimation(room);
+    if (room.phase === "derby-betting" && room.derby?.closesAt && now >= room.derby.closesAt) beginDerbyCountdown(room);
+    if (room.phase === "derby-countdown" && room.derby?.countdownEndsAt && now >= room.derby.countdownEndsAt) startDerbyRace(room);
+    if (room.phase === "defense-betting" && room.defense?.closesAt && now >= room.defense.closesAt) beginCornerDefense(room);
     if (room.phase === "pong" && room.pong) {
       const delta = Math.min((now - room.pong.lastTick) / 1000, 0.04);
       room.pong.lastTick = now;
