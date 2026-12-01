@@ -8,6 +8,13 @@ Room-code multiplayer DVD arcade game for the Handshake multiplayer challenge.
 - Shared pot: exact predictions receive two payout shares and range predictions receive one.
 - Two-player DVD Pong: top player uses `A` / `D`; bottom player uses left/right arrows; spectators can join a room and watch.
 - Server-authoritative rooms, balances, pots, ball position, scores, and results.
+- A Java game-core module for player balances, bets, payout rules, and DVD bounce/corner physics in `java-backend/`.
+
+## Java Final Project Component
+
+The browser experience intentionally stays HTML, CSS, and JavaScript because it renders the canvas, plays audio, and handles browser input. The Java portion is the backend game-rules layer in [java-backend/README.md](java-backend/README.md). It models players, bets, shared pots, the range-stake limit, payouts, wall bounces, and corner hits in Java.
+
+The current Node server remains the working real-time WebSocket transport, preventing a risky multiplayer regression while the game is close to submission. The Java module is designed to become the rule engine behind a future Java WebSocket server.
 
 ## Run locally
 
