@@ -343,7 +343,10 @@ function handleMessage(client, message) {
   }
 
   if (message.type === "reset-angle") {
-    if (isHost(room, player) && room.phase === "resolving" && room.prediction?.ball) scramblePrediction(room.prediction);
+    if (isHost(room, player) && ["countdown", "resolving"].includes(room.phase) && room.prediction?.ball) {
+      scramblePrediction(room.prediction);
+      broadcastState(room);
+    }
     return;
   }
 
