@@ -56,6 +56,18 @@ public final class GameCore {
         public String name() { return name; }
         public int discs() { return discs; }
 
+        /** Attempts to pay a cost without allowing a negative disc balance. */
+        public boolean spendDiscs(int amount) {
+            if (amount < 0 || amount > discs) return false;
+            discs -= amount;
+            return true;
+        }
+
+        /** Awards game currency while keeping the balance inside the game's cap. */
+        public void awardDiscs(int amount) {
+            if (amount > 0) discs = clamp(discs + amount, 0, MAX_DISCS);
+        }
+
         private void addDiscs(int amount) {
             discs = clamp(discs + amount, 0, MAX_DISCS);
         }
@@ -94,7 +106,7 @@ public final class GameCore {
             if (bet.stake() < 1 || bet.stake() > maxStake(player, bet.rangeSize())) {
                 throw new IllegalArgumentException("Stake exceeds this range's limit.");
             }
-            player.addDiscs(-bet.stake());
+            if (!player.spendDiscs(bet.stake())) throw new IllegalArgumentException("Not enough discs.");
             bets.add(bet);
         }
 
@@ -118,7 +130,7 @@ public final class GameCore {
             Map<String, Integer> payouts = new HashMap<>();
             for (Bet winner : winners) {
                 int payout = Math.max(1, Math.round((float) pot * winner.stake() / totalWinningStake));
-                requirePlayer(winner.playerId()).addDiscs(payout);
+                requirePlayer(winner.playerId()).awardDiscs(payout);
                 payouts.put(winner.playerId(), payout);
             }
             return Map.copyOf(payouts);
