@@ -194,6 +194,7 @@ function makePlayer(name) {
     seat: null,
     input: 0,
     lobby: { x: 130 + Math.random() * 740, y: 175 + Math.random() * 280 },
+    lobbySprite: randomInt(1, 24),
     dodge: { up: false, down: false, left: false, right: false },
   };
 }
@@ -1446,6 +1447,7 @@ function publicState(room) {
         roundWon: player.roundWon,
         seat: player.seat,
         lobby: player.lobby,
+        lobbySprite: player.lobbySprite,
       })),
       prediction: room.prediction && {
         mode: room.prediction.mode,
