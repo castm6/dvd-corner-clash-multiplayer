@@ -19,6 +19,7 @@ const DEFENSE_MAX_PLAYERS = 8;
 const DEFENSE_WIN_SCORE = 5;
 const DEFENSE_HOLD_MS = 3000;
 const DEFENSE_IMMUNITY_MS = 6000;
+const RECONNECT_GRACE_MS = 30000;
 const PREDICTION_POWERS = {
   mini: { price: 15, cooldown: 15 },
   scramble: { price: 55, cooldown: 150 },
@@ -47,7 +48,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const type = filePath.endsWith(".html") ? "text/html; charset=utf-8" : filePath.endsWith(".mp4") ? "video/mp4" : filePath.endsWith(".mp3") ? "audio/mpeg" : "text/plain; charset=utf-8";
+  const type = filePath.endsWith(".html") ? "text/html; charset=utf-8" : filePath.endsWith(".svg") ? "image/svg+xml" : filePath.endsWith(".mp4") ? "video/mp4" : filePath.endsWith(".mp3") ? "audio/mpeg" : "text/plain; charset=utf-8";
   res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
   fs.createReadStream(filePath).pipe(res);
 });
@@ -78,6 +79,7 @@ server.on("upgrade", (req, socket) => {
     buffer: Buffer.alloc(0),
     roomCode: null,
     playerId: null,
+    intentionalLeave: false,
   };
 
   clients.add(client);
@@ -187,6 +189,7 @@ function normalizeRoomCode(value) {
 function makePlayer(name) {
   return {
     id: crypto.randomUUID(),
+    reconnectToken: crypto.randomUUID(),
     name: sanitizeName(name),
     discs: 100,
     roundWon: 0,
@@ -223,6 +226,9 @@ function sanitizeName(name) {
 
 function handleMessage(client, message) {
   if (!message || typeof message.type !== "string") return;
+
+  if (message.type === "resume-room") { resumeRoom(client, message); return; }
+  if (message.type === "leave-room") { leaveRoom(client); return; }
 
   if (message.type === "create-room") {
     const requested = normalizeRoomCode(message.code);
@@ -383,35 +389,111 @@ function joinRoom(client, room, name, isHost) {
   client.roomCode = room.code;
   client.playerId = player.id;
   if (isHost || !room.hostId) room.hostId = player.id;
-  send(client, { type: "joined", roomCode: room.code, playerId: player.id });
+  send(client, { type: "joined", roomCode: room.code, playerId: player.id, reconnectToken: player.reconnectToken });
   broadcastState(room);
+  broadcastRoomList();
+}
+
+function resumeRoom(client, message) {
+  const room = rooms.get(String(message.code || "").trim().toUpperCase());
+  const player = room?.players.get(String(message.playerId || ""));
+  if (!room || room.solo || !player || player.bot || player.reconnectToken !== String(message.reconnectToken || "")) {
+    send(client, { type: "resume-failed" });
+    return;
+  }
+  clearTimeout(player.disconnectTimer);
+  player.disconnectTimer = null;
+  player.connected = true;
+  room.clients.add(client);
+  client.roomCode = room.code;
+  client.playerId = player.id;
+  send(client, { type: "joined", roomCode: room.code, playerId: player.id, reconnectToken: player.reconnectToken, resumed: true });
+  broadcastState(room);
+  broadcastRoomList();
+}
+
+function releasePlayer(room, playerId) {
+  const player = room.players.get(playerId);
+  if (!player) return;
+  clearTimeout(player.disconnectTimer);
+  if (room.pong?.seatIds && player.seat) {
+    room.pong.seatIds[player.seat] = null;
+    const remaining = activePongSeats(room, room.pong).filter((id) => id !== playerId);
+    if (remaining.length <= 1) finishPong(room, remaining[0], "Opponent left the room");
+  }
+  if (room.derby) {
+    room.derby.logos.forEach((logo) => { if (logo.ownerId === playerId) logo.ownerId = null; });
+    room.derby.bets = room.derby.bets.filter((bet) => bet.playerId !== playerId);
+  }
+  if (room.prediction) room.prediction.bets = room.prediction.bets.filter((bet) => bet.playerId !== playerId);
+  if (room.defense) {
+    room.defense.bets = room.defense.bets.filter((bet) => bet.playerId !== playerId);
+    room.defense.defenders = room.defense.defenders.filter((entry) => entry.playerId !== playerId);
+    for (const entry of room.defense.defenders) {
+      if (entry.heldBy === playerId) { entry.heldBy = null; entry.holdEndsAt = 0; }
+      if (entry.holdingTargetId === playerId) entry.holdingTargetId = null;
+    }
+  }
+  room.players.delete(playerId);
+  if (room.hostId === playerId) room.hostId = [...room.players.values()].find((candidate) => candidate.connected && !candidate.bot)?.id || null;
+}
+
+function removeEmptyRoom(room) {
+  const humansRemain = [...room.players.values()].some((player) => !player.bot);
+  if (!humansRemain) rooms.delete(room.code);
+}
+
+function leaveRoom(client) {
+  const room = rooms.get(client.roomCode);
+  const playerId = client.playerId;
+  client.intentionalLeave = true;
+  if (!room || !playerId) {
+    client.roomCode = null;
+    client.playerId = null;
+    send(client, { type: "left-room" });
+    return;
+  }
+  room.clients.delete(client);
+  releasePlayer(room, playerId);
+  client.roomCode = null;
+  client.playerId = null;
+  send(client, { type: "left-room" });
+  removeEmptyRoom(room);
+  if (rooms.has(room.code)) broadcastState(room);
+  broadcastRoomList();
+}
+
+function expireDisconnectedPlayer(roomCode, playerId) {
+  const room = rooms.get(roomCode);
+  const player = room?.players.get(playerId);
+  if (!room || !player || player.connected) return;
+  releasePlayer(room, playerId);
+  removeEmptyRoom(room);
+  if (rooms.has(room.code)) broadcastState(room);
   broadcastRoomList();
 }
 
 function disconnect(client) {
   clients.delete(client);
   const room = rooms.get(client.roomCode);
-  if (!room) return;
+  if (!room || client.intentionalLeave) return;
 
   room.clients.delete(client);
   const player = room.players.get(client.playerId);
   if (player) {
     player.connected = false;
     player.input = 0;
-    if (room.phase === "pong" && player.seat && room.pong) {
-      room.pong.seatIds[player.seat] = null;
-      const remaining = activePongSeats(room, room.pong);
-      if (remaining.length <= 1) finishPong(room, remaining[0], "Opponents disconnected");
-    }
+    if (!room.solo) player.disconnectTimer = setTimeout(() => expireDisconnectedPlayer(room.code, player.id), RECONNECT_GRACE_MS);
   }
 
-  if (room.clients.size === 0) {
-    rooms.delete(room.code);
+  if (room.solo) {
+    releasePlayer(room, client.playerId);
+    removeEmptyRoom(room);
     broadcastRoomList();
   } else {
     if (room.hostId === client.playerId) {
       const nextHost = [...room.players.values()].find((candidate) => candidate.connected);
-      room.hostId = nextHost?.id || null;
+      if (nextHost) room.hostId = nextHost.id;
     }
     broadcastState(room);
     broadcastRoomList();
