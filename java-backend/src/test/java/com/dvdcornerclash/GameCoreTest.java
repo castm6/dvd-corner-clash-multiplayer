@@ -8,6 +8,7 @@ public final class GameCoreTest {
         testStakeLimitFallsForWideRanges();
         testBetPaysFromSharedPot();
         testRoomUsesFiveSecondCountdown();
+        testAccountPasswordVerification();
         System.out.println("All DVD Corner Clash Java checks passed.");
     }
 
@@ -34,6 +35,13 @@ public final class GameCoreTest {
         room.tick(21_000L, 0);
         require(room.phase() == GameRoom.Phase.COUNTDOWN, "Betting should enter the start countdown.");
         require(room.countdownSecondsRemaining(21_000L) == 5, "Countdown must begin at five seconds.");
+    }
+
+    private static void testAccountPasswordVerification() {
+        AccountProfile account = AccountProfile.register("corner_player", "Corner Player", "safe-password".toCharArray());
+        require(account.verifies("safe-password".toCharArray()), "An account must accept its own password.");
+        require(!account.verifies("wrong-password".toCharArray()), "An account must reject a wrong password.");
+        require(account.displayName().equals("Corner Player"), "The account must retain its display name.");
     }
 
     private static void require(boolean condition, String message) {

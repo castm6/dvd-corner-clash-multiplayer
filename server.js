@@ -6,9 +6,12 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(__dirname, "public");
+const dataDir = path.join(__dirname, "data");
+const accountsPath = path.join(dataDir, "accounts.json");
 const PORT = Number(process.env.PORT || 3000);
 const rooms = new Map();
 const clients = new Set();
+const accountSessions = new Map();
 
 const WIDTH = 1000;
 const HEIGHT = 620;
@@ -36,6 +39,50 @@ const DERBY_POWERS = {
   shrink: { price: 18, cooldown: 20, duration: 12 },
   chaos: { price: 48, cooldown: 35, duration: 10 },
 };
+
+function loadAccounts() {
+  try {
+    const stored = JSON.parse(fs.readFileSync(accountsPath, "utf8"));
+    return new Map(stored.map((account) => [account.username, account]));
+  } catch {
+    return new Map();
+  }
+}
+
+const accounts = loadAccounts();
+
+function saveAccounts() {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(accountsPath, JSON.stringify([...accounts.values()], null, 2));
+}
+
+function normalizeUsername(value) {
+  const username = String(value || "").trim().toLowerCase();
+  return /^[a-z0-9_-]{3,16}$/.test(username) ? username : null;
+}
+
+function passwordHash(password, salt) {
+  return crypto.scryptSync(password, salt, 64).toString("hex");
+}
+
+function publicAccount(account) {
+  return { username: account.username, displayName: account.displayName };
+}
+
+function sendAccountAuth(client, account) {
+  const token = crypto.randomBytes(32).toString("hex");
+  accountSessions.set(token, account.id);
+  client.accountId = account.id;
+  send(client, { type: "account-auth", token, account: publicAccount(account) });
+}
+
+function accountForClient(client) {
+  return [...accounts.values()].find((account) => account.id === client.accountId) || null;
+}
+
+function accountPlayerName(client, requestedName) {
+  return accountForClient(client)?.displayName || sanitizeName(requestedName);
+}
 
 const server = http.createServer((req, res) => {
   const requestedPath = req.url === "/" ? "/index.html" : req.url.split("?")[0];
@@ -79,6 +126,7 @@ server.on("upgrade", (req, socket) => {
     buffer: Buffer.alloc(0),
     roomCode: null,
     playerId: null,
+    accountId: null,
     intentionalLeave: false,
   };
 
@@ -227,6 +275,10 @@ function sanitizeName(name) {
 function handleMessage(client, message) {
   if (!message || typeof message.type !== "string") return;
 
+  if (message.type === "register-account") { registerAccount(client, message); return; }
+  if (message.type === "login-account") { loginAccount(client, message); return; }
+  if (message.type === "restore-account") { restoreAccount(client, message); return; }
+  if (message.type === "logout-account") { logoutAccount(client, message); return; }
   if (message.type === "resume-room") { resumeRoom(client, message); return; }
   if (message.type === "leave-room") { leaveRoom(client); return; }
 
@@ -235,7 +287,7 @@ function handleMessage(client, message) {
     if (requested === null) { send(client, { type: "error", message: "Custom room codes need 4-10 letters or numbers." }); return; }
     const room = createRoom(requested, message.isPublic, message.solo);
     if (!room) { send(client, { type: "error", message: "That room code is already taken." }); return; }
-    joinRoom(client, room, message.name, true);
+    joinRoom(client, room, accountPlayerName(client, message.name), true);
     if (room.solo) addSoloBots(room, client.playerId);
     broadcastRoomList();
     return;
@@ -247,7 +299,7 @@ function handleMessage(client, message) {
       send(client, { type: "error", message: "Room not found. Check the code and try again." });
       return;
     }
-    joinRoom(client, room, message.name, false);
+    joinRoom(client, room, accountPlayerName(client, message.name), false);
     return;
   }
 
@@ -375,6 +427,44 @@ function handleMessage(client, message) {
     if (!isHost(room, player)) return;
     resetToLobby(room);
   }
+}
+
+function registerAccount(client, message) {
+  const username = normalizeUsername(message.username);
+  const displayName = sanitizeName(message.displayName);
+  const password = String(message.password || "");
+  if (!username) { send(client, { type: "account-error", message: "Username must be 3-16 letters, numbers, dashes, or underscores." }); return; }
+  if (accounts.has(username)) { send(client, { type: "account-error", message: "That username is already taken." }); return; }
+  if (password.length < 8 || password.length > 128) { send(client, { type: "account-error", message: "Password must be 8-128 characters." }); return; }
+  const salt = crypto.randomBytes(16).toString("hex");
+  const account = { id: crypto.randomUUID(), username, displayName, salt, passwordHash: passwordHash(password, salt), createdAt: Date.now() };
+  accounts.set(username, account);
+  saveAccounts();
+  sendAccountAuth(client, account);
+}
+
+function loginAccount(client, message) {
+  const account = accounts.get(normalizeUsername(message.username));
+  const password = String(message.password || "");
+  if (!account || !password) { send(client, { type: "account-error", message: "Incorrect username or password." }); return; }
+  const expected = Buffer.from(account.passwordHash, "hex");
+  const supplied = Buffer.from(passwordHash(password, account.salt), "hex");
+  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) { send(client, { type: "account-error", message: "Incorrect username or password." }); return; }
+  sendAccountAuth(client, account);
+}
+
+function restoreAccount(client, message) {
+  const accountId = accountSessions.get(String(message.token || ""));
+  const account = [...accounts.values()].find((candidate) => candidate.id === accountId);
+  if (!account) { send(client, { type: "account-restore-failed" }); return; }
+  client.accountId = account.id;
+  send(client, { type: "account-auth", token: String(message.token), account: publicAccount(account) });
+}
+
+function logoutAccount(client, message) {
+  accountSessions.delete(String(message.token || ""));
+  client.accountId = null;
+  send(client, { type: "account-logged-out" });
 }
 
 function joinRoom(client, room, name, isHost) {

@@ -10,6 +10,7 @@ This folder is the Java backend domain layer for the project. It contains real g
 - Normal and 500 Bounce Chance prediction rounds
 - Room phases, authoritative betting windows, and the 5-second start countdown in `GameRoom`
 - Shop prices, cooldowns, and effect lengths in `PowerUp`
+- Optional player account validation and salted PBKDF2 password verification in `AccountProfile`
 - A no-library Java verification program in `GameCoreTest`
 
 The browser client remains HTML/CSS/JavaScript because it needs browser canvas rendering, input, audio, and WebSocket support. The existing `server.js` remains the live multiplayer transport during the Java migration, so the published game is not disrupted.
