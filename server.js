@@ -194,7 +194,7 @@ function makePlayer(name) {
     seat: null,
     input: 0,
     lobby: { x: 130 + Math.random() * 740, y: 175 + Math.random() * 280 },
-    lobbySprite: randomInt(1, 24),
+    lobbySprite: randomInt(1, 27),
     dodge: { up: false, down: false, left: false, right: false },
   };
 }
