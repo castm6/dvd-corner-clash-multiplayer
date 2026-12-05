@@ -10,7 +10,7 @@ Room-code multiplayer DVD arcade game for the Handshake multiplayer challenge.
 - Server-authoritative rooms, balances, pots, ball position, scores, and results.
 - A Java game-core module for player balances, bets, payout rules, and DVD bounce/corner physics in `java-backend/`.
 
-## Java Final Project Component
+## Java Backend
 
 The browser experience intentionally stays HTML, CSS, and JavaScript because it renders the canvas, plays audio, and handles browser input. The Java portion is the backend game-rules layer in [java-backend/README.md](java-backend/README.md). It models players, bets, shared pots, the range-stake limit, payouts, wall bounces, and corner hits in Java.
 
