@@ -224,6 +224,7 @@ function createRoom(requestedCode, isPublic, solo) {
     pong: null,
     derby: null,
     defense: null,
+    classic: null,
   };
   rooms.set(code, room);
   return room;
@@ -313,11 +314,12 @@ function handleMessage(client, message) {
 
   if (message.type === "set-mode") {
     if (!isHost(room, player) || room.phase !== "lobby") return;
-    room.mode = message.mode === "pong" ? "pong" : message.mode === "derby" ? "derby" : message.mode === "defense" ? "defense" : "prediction";
+    room.mode = message.mode === "classic" ? "classic" : message.mode === "pong" ? "pong" : message.mode === "derby" ? "derby" : message.mode === "defense" ? "defense" : "prediction";
     if (message.derbyStyle === "normal" || message.derbyStyle === "chance") room.derbyStyle = message.derbyStyle;
     if (room.mode === "derby") room.derby = createDerby(room.derbyStyle);
     else room.derby = null;
     room.defense = room.mode === "defense" ? createCornerDefense() : null;
+    room.classic = room.mode === "classic" ? createClassic() : null;
     if (message.predictionStyle === "normal" || message.predictionStyle === "chance") {
       room.predictionStyle = message.predictionStyle;
     }
@@ -417,7 +419,8 @@ function handleMessage(client, message) {
 
   if (message.type === "start-round") {
     if (!isHost(room, player)) return;
-    if (room.mode === "pong") startPong(room);
+    if (room.mode === "classic") startClassic(room);
+    else if (room.mode === "pong") startPong(room);
     else if (room.mode === "derby") startDerbyBetting(room);
     else if (room.mode === "defense") startDefenseBetting(room);
     else startPredictionBetting(room);
@@ -1060,6 +1063,44 @@ function createPredictionBall() {
   };
 }
 
+function createClassic() {
+  return { ball: createPredictionBall(), bounces: 0, cornerHits: 0, lastTick: null };
+}
+
+function startClassic(room) {
+  if (room.phase !== "lobby") return;
+  room.classic = createClassic();
+  room.classic.lastTick = Date.now();
+  room.phase = "classic";
+  broadcastState(room);
+}
+
+/** Endless spectator mode: a corner is counted whenever a wall bounce lands at either adjacent edge. */
+function stepClassic(room, deltaSeconds) {
+  const classic = room.classic, ball = classic?.ball;
+  if (!classic || !ball) return;
+  let remaining = Math.max(0, deltaSeconds);
+  while (remaining > 0.000001) {
+    const maxX = WIDTH - ball.width, maxY = HEIGHT - ball.height;
+    const tx = ball.vx > 0 ? (maxX - ball.x) / ball.vx : (0 - ball.x) / ball.vx;
+    const ty = ball.vy > 0 ? (maxY - ball.y) / ball.vy : (0 - ball.y) / ball.vy;
+    const hitTime = Math.min(tx >= 0 ? tx : Infinity, ty >= 0 ? ty : Infinity);
+    if (!Number.isFinite(hitTime) || hitTime > remaining) {
+      ball.x += ball.vx * remaining; ball.y += ball.vy * remaining; break;
+    }
+    ball.x += ball.vx * hitTime; ball.y += ball.vy * hitTime; remaining -= hitTime;
+    const hitX = Math.abs(tx - hitTime) < 0.00001, hitY = Math.abs(ty - hitTime) < 0.00001;
+    ball.x = clamp(ball.x, 0, maxX); ball.y = clamp(ball.y, 0, maxY);
+    if (hitX) ball.vx *= -1;
+    if (hitY) ball.vy *= -1;
+    if (hitX || hitY) {
+      classic.bounces += 1; ball.hue = (ball.hue + 31) % 360;
+      const nearCorner = (hitX && (ball.y < 10 || ball.y > maxY - 10)) || (hitY && (ball.x < 10 || ball.x > maxX - 10));
+      if (nearCorner) classic.cornerHits += 1;
+    }
+  }
+}
+
 function stepPrediction(room, deltaSeconds) {
   const prediction = room.prediction;
   const ball = prediction?.ball;
@@ -1568,6 +1609,7 @@ function resetToLobby(room) {
   room.phase = "lobby";
   room.prediction = null;
   room.pong = null;
+  room.classic = room.mode === "classic" ? createClassic() : null;
   clearTemporaryPongBots(room);
   if (room.mode === "derby") room.derby = createDerby(room.derbyStyle);
   if (room.mode === "defense") room.defense = createCornerDefense();
@@ -1594,6 +1636,11 @@ function loop() {
       const delta = Math.min((now - room.prediction.lastTick) / 1000, 0.04);
       room.prediction.lastTick = now;
       stepPrediction(room, delta);
+    }
+    if (room.phase === "classic" && room.classic) {
+      const delta = Math.min((now - room.classic.lastTick) / 1000, 0.04);
+      room.classic.lastTick = now;
+      stepClassic(room, delta);
     }
     if (room.phase === "derby-racing" && room.derby) {
       const delta = Math.min((now - room.derby.lastTick) / 1000, 0.04);
@@ -1674,6 +1721,7 @@ function publicState(room) {
         scoreLimit: room.pong.scoreLimit,
         result: room.pong.result || null,
       },
+      classic: room.classic && { ball: room.classic.ball, bounces: room.classic.bounces, cornerHits: room.classic.cornerHits },
       derby: room.derby && {
         style: room.derby.style,
         closesAt: room.derby.closesAt,

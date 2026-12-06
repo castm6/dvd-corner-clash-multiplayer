@@ -2,6 +2,10 @@
 
 Room-code multiplayer DVD arcade game for the Handshake multiplayer challenge.
 
+## Play Online
+
+[Launch DVD Corner Clash](https://dvd-corner-clash-multiplayer.onrender.com/)
+
 ## Included
 
 - Unlimited-player prediction rooms: bet `discs` on an exact corner bounce or a range from 1-500.
@@ -34,3 +38,5 @@ Open `http://localhost:3000` in two browser windows. Create a room in the first,
 ## Publish
 
 This is a standard Node HTTP/WebSocket server. Deploy the whole folder to a Node-capable host such as Render, Railway, Fly.io, or a similar service. The host must run `npm start` and expose the `PORT` environment variable.
+
+The current live build is available at [dvd-corner-clash-multiplayer.onrender.com](https://dvd-corner-clash-multiplayer.onrender.com/).
