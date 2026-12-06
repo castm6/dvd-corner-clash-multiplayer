@@ -209,8 +209,8 @@
       { eyebrow:"Lesson 5 of 6", title:"Know the other arenas.", copy:"Pong is a 2-4 player paddle match with pickups. Corner Derby races ten logos and lets everyone back a racer. Corner Defense gives each player a logo: drag rivals away from their corners while protecting your own.", task:"The shared rule: earn discs through smart calls, wins, and chaos." },
       { eyebrow:"Lesson 6 of 6", title:"Practice with Devi.", copy:"You will enter a Solo room next. Pick a prediction mode, set an exact call or range, stake discs, and lock it in. Watch the logo bounce until its corner result lands.", task:"Finish the practice round to start leveling up toward Multiplayer." }
     ];
-    let audioUnlocked=false;
-    [menuMusic,anticipationMusic,gameplayMusic].forEach((track)=>{track.loop=true;track.addEventListener("ended",()=>{track.currentTime=0;syncMusic();});});
+    let audioUnlocked=false, anticipationRestartTimer=null;
+    menuMusic.loop=true; gameplayMusic.loop=true; anticipationMusic.loop=false;
     const powerInfo = { mini:["Mini Logo Bet",15,"Freeze the route and let everyone call one exact number from 1 to 10."], scramble:["Angle Scramble",55,"Host-only reset; changes the route without resetting the counter."], turbo:["Turbo",28,"Speed up the shared logo for 15 seconds."], slow:["Slow Field",22,"Slow the shared logo for 15 seconds."], grow:["Grow",24,"Make the shared logo larger for 15 seconds."], shrink:["Shrink",20,"Make the shared logo smaller for 15 seconds."], fire:["Fire Dodge",36,"Spawn cubes, count down, then dodge the fire logo for 60 seconds."] };
     const derbyPowerInfo = { turbo:["Turbo",22,"Speed up the selected racer."], slow:["Slow Field",18,"Slow the selected racer."], grow:["Grow",20,"Make the selected racer bigger."], shrink:["Shrink",18,"Make the selected racer smaller."], chaos:["Chaos Pulse",48,"Give every racer a random temporary effect."] };
     const $ = (id) => document.getElementById(id);
@@ -257,8 +257,12 @@
 
     function updateScreenControls(){const showSettings=["title-screen","mode-screen","landing","game-mode-screen"].some((id)=>!$(id).classList.contains("hidden"));$("settings-button").classList.toggle("hidden",!showSettings);}
     function showScreen(id) { ["title-screen","loading-screen","mode-screen","landing","game-mode-screen","game"].forEach((screen)=>$(screen).classList.toggle("hidden",screen!==id)); if(id==="mode-screen"){resetModeScene();renderProgress();} if(id==="landing")renderAccountControls(); if(id==="game-mode-screen")resetGameModeScene(); updateScreenControls(); applyCinemaView(); syncMusic(); }
-    function resetTrack(track){track.pause();track.currentTime=0;}
-    function playTrack(track){track.play().catch(()=>{});}
+    function clearAnticipationRestart(){if(anticipationRestartTimer){clearTimeout(anticipationRestartTimer);anticipationRestartTimer=null;}}
+    function anticipationIsVisible(){return ["mode-screen","landing","game-mode-screen"].some((id)=>!$(id).classList.contains("hidden"))||(app.room&&["lobby","betting","derby-betting","defense-betting"].includes(app.room.phase));}
+    function scheduleAnticipationRestart(){clearAnticipationRestart();if(!settings.music||!anticipationIsVisible())return;anticipationRestartTimer=setTimeout(()=>{anticipationRestartTimer=null;if(settings.music&&anticipationIsVisible()){anticipationMusic.currentTime=0;playTrack(anticipationMusic);}},10000);}
+    anticipationMusic.addEventListener("ended",scheduleAnticipationRestart);
+    function resetTrack(track){track.pause();track.currentTime=0;if(track===anticipationMusic)clearAnticipationRestart();}
+    function playTrack(track){if(track===anticipationMusic&&anticipationRestartTimer)return;track.play().catch(()=>{});}
     function unlockAudio(){
       if(audioUnlocked)return;
       audioUnlocked=true;
@@ -270,7 +274,7 @@
     }
     document.addEventListener("pointerdown",unlockAudio,{once:true});
     document.addEventListener("keydown",unlockAudio,{once:true});
-    function syncMusic() { const titleVisible=!$("title-screen").classList.contains("hidden"), anticipationVisible=["mode-screen","landing","game-mode-screen"].some((id)=>!$(id).classList.contains("hidden"))||(app.room&&["lobby","betting","derby-betting","defense-betting"].includes(app.room.phase)), gameplayActive=app.room&&["countdown","active","resolving","mini-betting","pong","derby-countdown","derby-racing","corner-defense"].includes(app.room.phase); if(!settings.music){[menuMusic,anticipationMusic,gameplayMusic].forEach(resetTrack);return;} if(titleVisible){resetTrack(anticipationMusic);resetTrack(gameplayMusic);playTrack(menuMusic);return;} if(anticipationVisible){resetTrack(menuMusic);resetTrack(gameplayMusic);playTrack(anticipationMusic);return;} if(gameplayActive){resetTrack(menuMusic);resetTrack(anticipationMusic);playTrack(gameplayMusic);return;} [menuMusic,anticipationMusic,gameplayMusic].forEach(resetTrack); }
+    function syncMusic() { const titleVisible=!$("title-screen").classList.contains("hidden"), anticipationVisible=anticipationIsVisible(), gameplayActive=app.room&&["countdown","active","resolving","mini-betting","pong","derby-countdown","derby-racing","corner-defense"].includes(app.room.phase); if(!settings.music){[menuMusic,anticipationMusic,gameplayMusic].forEach(resetTrack);return;} if(titleVisible){resetTrack(anticipationMusic);resetTrack(gameplayMusic);playTrack(menuMusic);return;} if(anticipationVisible){resetTrack(menuMusic);resetTrack(gameplayMusic);playTrack(anticipationMusic);return;} if(gameplayActive){resetTrack(menuMusic);resetTrack(anticipationMusic);playTrack(gameplayMusic);return;} [menuMusic,anticipationMusic,gameplayMusic].forEach(resetTrack); }
     function startMenuLoading(){const loading=$("loading-screen");if(loading.dataset.started)return;loading.dataset.started="true";showScreen("loading-screen");setTimeout(()=>{loading.dataset.started="";showScreen("mode-screen");},3000);}
     $("boot-screen").addEventListener("click", () => {
       const boot = $("boot-screen");
