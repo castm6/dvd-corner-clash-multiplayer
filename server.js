@@ -23,6 +23,7 @@ const DEFENSE_WIN_SCORE = 5;
 const DEFENSE_HOLD_MS = 3000;
 const DEFENSE_IMMUNITY_MS = 6000;
 const RECONNECT_GRACE_MS = 30000;
+const MIN_DIAGONAL_COMPONENT = 0.28;
 const PREDICTION_POWERS = {
   mini: { price: 15, cooldown: 15 },
   scramble: { price: 55, cooldown: 150 },
@@ -650,8 +651,8 @@ function createDerby(style = "chance") {
 
 function createDerbyBall(index) {
   const column = index % 5, row = Math.floor(index / 5);
-  const angle = Math.random() * Math.PI * 2, speed = 285 + randomInt(0, 70);
-  return { x: 70 + column * 180, y: 90 + row * 340, width: 102, height: 56, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, hue: (index * 36 + randomInt(0, 20)) % 360, effectSpeedFactor: 1 };
+  const speed = 285 + randomInt(0, 70), velocity = safeRandomVelocity(speed);
+  return { x: 70 + column * 180, y: 90 + row * 340, width: 102, height: 56, vx: velocity.vx, vy: velocity.vy, hue: (index * 36 + randomInt(0, 20)) % 360, effectSpeedFactor: 1 };
 }
 
 function claimDerbyLogo(room, player, rawId) {
@@ -714,9 +715,9 @@ function startDerbyRace(room) {
 function resetDerbyAngles(derby) {
   for (const logo of derby.logos) {
     const speed = Math.hypot(logo.ball.vx, logo.ball.vy) || 320;
-    const angle = Math.random() * Math.PI * 2;
-    logo.ball.vx = Math.cos(angle) * speed;
-    logo.ball.vy = Math.sin(angle) * speed;
+    const velocity = safeRandomVelocity(speed);
+    logo.ball.vx = velocity.vx;
+    logo.ball.vy = velocity.vy;
     logo.aimedForCorner = false;
     if (derby.style === "chance") logo.target = Math.max(logo.bounces + 1, logo.target);
   }
@@ -1047,14 +1048,14 @@ function beginPredictionAnimation(room) {
 
 function createPredictionBall() {
   const speed = 520;
-  const angle = Math.random() * Math.PI * 2;
+  const velocity = safeRandomVelocity(speed);
   return {
     x: randomInt(80, WIDTH - 230),
     y: randomInt(80, HEIGHT - 150),
     width: 150,
     height: 82,
-    vx: Math.cos(angle) * speed,
-    vy: Math.sin(angle) * speed,
+    vx: velocity.vx,
+    vy: velocity.vy,
     hue: randomInt(0, 359),
   };
 }
@@ -1126,7 +1127,9 @@ function aimPredictionAtCorner(ball) {
     { x: 0, y: maxY },
     { x: maxX, y: maxY },
   ].filter((corner) => Math.abs(corner.x - ball.x) > 2 && Math.abs(corner.y - ball.y) > 2);
-  const target = corners[randomInt(0, corners.length - 1)] || { x: 0, y: 0 };
+  const balanced = corners.filter((corner) => { const distance=Math.hypot(corner.x-ball.x,corner.y-ball.y)||1; return Math.abs(corner.x-ball.x)/distance>=MIN_DIAGONAL_COMPONENT&&Math.abs(corner.y-ball.y)/distance>=MIN_DIAGONAL_COMPONENT; });
+  const choices = balanced.length ? balanced : corners;
+  const target = choices[randomInt(0, choices.length - 1)] || { x: 0, y: 0 };
   const dx = target.x - ball.x;
   const dy = target.y - ball.y;
   const distance = Math.hypot(dx, dy) || 1;
@@ -1218,9 +1221,17 @@ function buyPredictionPower(room, player, key) {
 
 function scramblePrediction(prediction) {
   const speed = Math.hypot(prediction.ball.vx, prediction.ball.vy) || 520;
-  const angle = Math.random() * Math.PI * 2;
-  prediction.ball.vx = Math.cos(angle) * speed;
-  prediction.ball.vy = Math.sin(angle) * speed;
+  const velocity = safeRandomVelocity(speed);
+  prediction.ball.vx = velocity.vx;
+  prediction.ball.vy = velocity.vy;
+}
+
+/** Keeps logos from getting trapped in almost perfectly horizontal or vertical routes. */
+function safeRandomVelocity(speed) {
+  let angle;
+  do { angle = Math.random() * Math.PI * 2; }
+  while (Math.abs(Math.cos(angle)) < MIN_DIAGONAL_COMPONENT || Math.abs(Math.sin(angle)) < MIN_DIAGONAL_COMPONENT);
+  return { vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed };
 }
 
 function applyPredictionEffects(prediction) {
@@ -1378,7 +1389,7 @@ function startPong(room) {
 function createPongBall(targetSeat = "top") {
   const speed = 360;
   const base = { top: -Math.PI / 2, bottom: Math.PI / 2, left: Math.PI, right: 0 }[targetSeat] ?? -Math.PI / 2;
-  const angle = base + (Math.random() * 0.9 - 0.45);
+  const angle = base + (Math.random() < .5 ? -1 : 1) * (.34 + Math.random() * .42);
   return {
     x: WIDTH / 2,
     y: HEIGHT / 2,
@@ -1501,7 +1512,8 @@ function hitPaddle(ball, paddle, direction) {
   ball.y = direction > 0 ? paddle.y + paddle.height : paddle.y - ball.height;
   const ballCenter = ball.x + ball.width / 2;
   const paddleCenter = paddle.x + paddle.width / 2;
-  const offset = clamp((ballCenter - paddleCenter) / (paddle.width / 2), -0.92, 0.92);
+  const rawOffset = clamp((ballCenter - paddleCenter) / (paddle.width / 2), -0.92, 0.92);
+  const offset = Math.abs(rawOffset) < MIN_DIAGONAL_COMPONENT ? (rawOffset < 0 || (rawOffset === 0 && ball.vx < 0) ? -MIN_DIAGONAL_COMPONENT : MIN_DIAGONAL_COMPONENT) : rawOffset;
   ball.speed = Math.min(740, ball.speed + 22);
   ball.vx = ball.speed * offset;
   ball.vy = direction * Math.sqrt(Math.max(ball.speed ** 2 - ball.vx ** 2, 170 ** 2));
@@ -1511,7 +1523,8 @@ function hitPaddleVertical(ball, paddle, direction) {
   ball.x = direction > 0 ? paddle.x + paddle.width : paddle.x - ball.width;
   const ballCenter = ball.y + ball.height / 2;
   const paddleCenter = paddle.y + paddle.height / 2;
-  const offset = clamp((ballCenter - paddleCenter) / (paddle.height / 2), -0.92, 0.92);
+  const rawOffset = clamp((ballCenter - paddleCenter) / (paddle.height / 2), -0.92, 0.92);
+  const offset = Math.abs(rawOffset) < MIN_DIAGONAL_COMPONENT ? (rawOffset < 0 || (rawOffset === 0 && ball.vy < 0) ? -MIN_DIAGONAL_COMPONENT : MIN_DIAGONAL_COMPONENT) : rawOffset;
   ball.speed = Math.min(740, ball.speed + 22);
   ball.vy = ball.speed * offset;
   ball.vx = direction * Math.sqrt(Math.max(ball.speed ** 2 - ball.vy ** 2, 170 ** 2));
